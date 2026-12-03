@@ -68,6 +68,13 @@ async def test_schedule_number_controls_exist_and_are_enabled():
     } == ids_by_name
 
 
+async def test_schedule_without_access_field_is_accepted_on_setup(coordinator):
+    coordinator.data["menus"]["MU"][1]["params"].pop("access")
+    numbers = await collect_entities(setup_numbers, coordinator)
+    assert len(numbers) == 20
+    assert all(entity.available for entity in numbers)
+
+
 class MenuApi:
     def __init__(self, coordinator, items):
         self.lock = coordinator.write_lock
@@ -306,7 +313,7 @@ async def test_revoked_access_in_fresh_or_cached_data(coordinator):
         await number.async_set_native_value(2)
     assert coordinator.api.calls == [("get", "module", "MU")]
 
-    coordinator.data["menus"]["MU"][1]["params"].pop("access")
+    coordinator.data["menus"]["MU"][1]["params"]["access"] = False
     coordinator.data["menus"]["MU"][1]["access"] = True  # Not the schedule access field.
     assert not number.available
     with pytest.raises(HomeAssistantError, match="Schedule control is unavailable"):
@@ -321,6 +328,7 @@ async def test_revoked_access_in_fresh_or_cached_data(coordinator):
     (("params", "dayId"), False),
     (("params", "type"), False),
     (("params", "type"), 1),
+    (("params", "access"), None),
     (("params", "access"), 1),
     (("params", "cols"), []),
     (("params", "cols", 0), None),

@@ -101,7 +101,9 @@ def parse_day(item):
     if _schedule_id(item) is None or type(item.get("type")) is not int or item["type"] != 100:
         return None
     params = item.get("params")
-    if not isinstance(params, dict) or params.get("access") is not True:
+    if not isinstance(params, dict):
+        return None
+    if "access" in params and params["access"] is not True:
         return None
     kind, day_id = params.get("type"), params.get("dayId")
     if type(kind) is not int or kind != 0 or type(day_id) is not int or not 0 <= day_id <= 6:
