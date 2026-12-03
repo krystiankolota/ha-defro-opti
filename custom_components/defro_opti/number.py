@@ -16,10 +16,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if item_type(item) in (1, 106) and item_access(item)
     ]
     entities.extend(
-        ScheduleNumber(coordinator, item, schedule, index, column)
+        ScheduleNumber(coordinator, item, schedule, index, 0)
         for item, schedule in schedule_days(coordinator)
         for index in range(len(schedule.rows))
-        for column in range(len(schedule.columns))
     )
     async_add_entities(entities)
 

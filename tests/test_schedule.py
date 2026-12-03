@@ -16,6 +16,7 @@ from custom_components.defro_opti.api import EmodulApiError, EmodulAuthError
 from custom_components.defro_opti.const import PLATFORMS
 from custom_components.defro_opti.coordinator import DefroCoordinator
 from custom_components.defro_opti.number import async_setup_entry as setup_numbers
+from custom_components.defro_opti.schedule import parse_day
 from custom_components.defro_opti.time import async_setup_entry as setup_times
 
 
@@ -53,8 +54,9 @@ async def test_schedule_number_controls_exist_and_are_enabled():
         data={"menus": {"MU": [day(), day(875, 1, "Tuesday")]}},
     )
     numbers = await collect_entities(setup_numbers, coordinator)
-    assert len(numbers) == 20
-    assert len({entity.unique_id for entity in numbers}) == 20
+    assert len(numbers) == 10
+    assert len({entity.unique_id for entity in numbers}) == 10
+    assert not any(" Temp" in entity.name for entity in numbers)
     assert all(entity.entity_registry_enabled_default and entity.available for entity in numbers)
     gear = next(entity for entity in numbers if entity.name == "Monday Period 1 Gear")
     assert (gear.native_value, gear.native_min_value, gear.native_max_value, gear.native_step) == (
@@ -71,7 +73,7 @@ async def test_schedule_number_controls_exist_and_are_enabled():
 async def test_schedule_without_access_field_is_accepted_on_setup(coordinator):
     coordinator.data["menus"]["MU"][1]["params"].pop("access")
     numbers = await collect_entities(setup_numbers, coordinator)
-    assert len(numbers) == 20
+    assert len(numbers) == 10
     assert all(entity.available for entity in numbers)
 
 
@@ -142,10 +144,9 @@ async def test_neutral_names_and_limits_follow_coordinator_data(coordinator):
     item = coordinator.data["menus"]["MU"][1]
     item["_label"] = "407"
     coordinator.translations.clear()
-    control = await named(setup_numbers, coordinator, "Day 1 Period 1 Column 2")
-    item["params"]["cols"][1].update(max=34, interval=0.5)
-    item["params"]["rows"][0]["valueSecondColumn"] = 20.5
-    assert (control.native_value, control.native_max_value, control.native_step) == (20.5, 34, 0.5)
+    control = await named(setup_numbers, coordinator, "Day 1 Period 1 Column 1")
+    item["params"]["cols"][0].update(max=4, interval=0.5)
+    assert (control.native_value, control.native_max_value, control.native_step) == (0, 4, 0.5)
 
 
 async def test_boundary_write_reads_fresh_and_posts_only_selected_day(coordinator):
@@ -239,7 +240,7 @@ async def test_time_service_refreshes_after_in_flight_poll(tmp_path):
         await hass.async_stop()
 
 
-@pytest.mark.parametrize(("column", "value", "wire"), [("Gear", 3.0, "interval"), ("Temp", 26.0, "temp")])
+@pytest.mark.parametrize(("column", "value", "wire"), [("Gear", 3.0, "interval")])
 async def test_number_write_replaces_only_its_column(coordinator, column, value, wire):
     control = await named(setup_numbers, coordinator, f"Monday Period 2 {column}")
     await control.async_set_native_value(value)
@@ -266,17 +267,16 @@ async def test_rejects_invalid_numeric_input(coordinator, value):
     assert coordinator.api.posts == []
 
 
-async def test_accepts_exact_decimal_steps_but_does_not_round(coordinator):
-    for item in (coordinator.data["menus"]["MU"][1], coordinator.api.items[1]):
-        item["params"]["cols"][1].update(min=20.1, max=25.1, interval=0.1)
-        item["params"]["rows"][0]["valueSecondColumn"] = 20.1
-    temp = await named(setup_numbers, coordinator, "Monday Period 1 Temp")
-    assert temp.native_step == 0.1
+def test_temperature_payload_validation_preserves_other_row_values():
+    item = day()
+    item["params"]["cols"][1].update(min=20.1, max=25.1, interval=0.1)
+    item["params"]["rows"][0]["valueSecondColumn"] = 20.1
+    schedule = parse_day(item)
     with pytest.raises(HomeAssistantError, match="match its step"):
-        await temp.async_set_native_value(20.300000000000004)
-    await temp.async_set_native_value(20.3)
-    assert len(coordinator.api.posts) == 1
-    assert coordinator.api.posts[0]["universal_schedule"][0]["temp"] == 20.3
+        schedule.update_payload(0, 1, 20.300000000000004)
+    payload = schedule.update_payload(0, 1, 20.3)["universal_schedule"]
+    assert payload[0] == {"start": 0, "end": 480, "interval": 0, "temp": 20.3}
+    assert payload[1]["temp"] == 21
 
 
 @pytest.mark.parametrize("value", [
@@ -290,17 +290,13 @@ async def test_rejects_invalid_or_collapsing_boundary(coordinator, value):
     assert coordinator.api.posts == []
 
 
-@pytest.mark.parametrize(("column", "value"), [(None, time(10, 15)), ("Temp", 27)])
+@pytest.mark.parametrize(("column", "value"), [(None, time(10, 15))])
 async def test_revalidates_requested_change_on_fresh_data(coordinator, column, value):
     params = coordinator.api.items[1]["params"]
     params["rows"][1]["endTime"] = params["rows"][2]["startTime"] = 615
     params["cols"][1]["max"] = 25
-    if column is None:
-        control = await named(setup_times, coordinator, "Monday Period 1 end / Period 2 start")
-        setter = control.async_set_value
-    else:
-        control = await named(setup_numbers, coordinator, "Monday Period 2 Temp")
-        setter = control.async_set_native_value
+    control = await named(setup_times, coordinator, "Monday Period 1 end / Period 2 start")
+    setter = control.async_set_value
     with pytest.raises(HomeAssistantError):
         await setter(value)
     assert coordinator.api.calls == [("get", "module", "MU")]
@@ -361,7 +357,7 @@ async def test_malformed_day_is_rejected_on_setup_and_on_fresh_write(coordinator
     coordinator.data["menus"]["MU"][1] = deepcopy(malformed)
     assert not boundary.available
     assert len(await collect_entities(setup_times, coordinator)) == 4
-    assert len(await collect_entities(setup_numbers, coordinator)) == 10
+    assert len(await collect_entities(setup_numbers, coordinator)) == 5
 
 
 @pytest.mark.parametrize("change", ["different day", "fewer periods", "duplicate ID", "missing field"])

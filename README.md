@@ -40,12 +40,14 @@ the countdown in minutes when that widget is present.
 Supported eModul weekly schedule days have native **Time** and **Number**
 entities, enabled by default. Names include the day and period, plus the
 translated column name (such as gear or temperature) where available. A day
-with five periods has four time controls and ten number controls.
+with five periods has four time controls and five gear number controls. The
+schedule temperature column is not writable on this unit; it is shown only in
+the day sensor attributes.
 
 Each time control moves the end of one period and the start of the next
 together. Use quarter-hour times without seconds, strictly between the
 neighboring boundaries. The day starts at `00:00` and ends at `23:59` as
-represented by eModul. Numbers must match their column's limits and step.
+represented by eModul. Gear numbers must match their column's limits and step.
 Pass numeric values, not booleans, to `number.set_value`: Home Assistant
 converts service inputs to numbers before this integration sees them.
 Only accessible, contiguous full days in the supported eModul format can
