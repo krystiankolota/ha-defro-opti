@@ -31,7 +31,9 @@ where the token lacks permission.
 The two fan gear tiles are exposed as unitless integer sensors (0–3). The
 `Zmiana biegu` select controls the fan gear; its displayed current option is
 read from the supply-fan gear tile. This specific control is available even
-when eModul reports `access: false`.
+when eModul reports `access: false`. Selecting a gear first writes the
+override duration, then changes the gear. **Gear override remaining** reports
+the countdown in minutes when that widget is present.
 
 ### Weekly schedule controls
 

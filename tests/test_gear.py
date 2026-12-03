@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -28,13 +29,13 @@ async def test_gear_change_is_available_reads_supply_tile_and_writes_value():
     ]
     calls = []
 
-    async def write(*args, **kwargs):
-        calls.append((args, kwargs))
+    async def write(*args):
+        calls.append(args)
 
     coordinator = SimpleNamespace(
         module="module", translations={}, last_update_success=True,
         data={"menus": {"MU": [gear], "MI": [], "MS": []}, "tiles": tiles},
-        async_write=write, async_request_refresh=lambda: _noop(),
+        async_set_gear=write, async_request_refresh=lambda: _noop(),
     )
     entities = await collect_gear_entities(coordinator)
     assert len(entities) == 1
@@ -42,7 +43,7 @@ async def test_gear_change_is_available_reads_supply_tile_and_writes_value():
     assert select.available
     assert select.current_option == "83"
     await select.async_select_option("83")
-    assert calls == [(( "MU", 2800, {"value": 2}), {"allow_gear_change": True})]
+    assert calls == [("MU", 2800, 2)]
 
 
 async def _noop():
@@ -122,6 +123,121 @@ async def test_only_exact_mu_type_11_string_txtid_gets_access_exception():
         await writable.async_write("MU", 1, {"value": 1}, allow_gear_change=True)
     await writable.async_write("MU", 2, {"value": 1}, allow_gear_change=True)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_remaining_override_sensor_is_stable_across_tile_swap():
+    from custom_components.defro_opti.sensor import GearOverrideRemainingSensor
+
+    coordinator = SimpleNamespace(module="module", data={"tiles": [
+        {"id": 7808, "type": 6, "params": {"widget2": {
+            "unit": 17, "txtId": 6466, "value": 12}}},
+    ]})
+    sensor = GearOverrideRemainingSensor(coordinator)
+    assert sensor.native_value == 12
+    coordinator.data["tiles"] = []
+    assert sensor.native_value == 0
+    coordinator.data["tiles"] = [
+        {"id": 7800, "type": 6, "params": {"widget1": {
+            "unit": 17, "txtId": "6466", "value": 7}}},
+    ]
+    assert sensor.native_value == 7
+
+
+@pytest.mark.asyncio
+async def test_gear_override_widget_does_not_create_per_tile_sensor():
+    from custom_components.defro_opti.sensor import async_setup_entry
+    tile = {"id": 7808, "type": 6, "params": {"widget2": {
+        "unit": 17, "txtId": 6466, "value": 12}}}
+    coordinator = SimpleNamespace(
+        module="module", translations={}, data={"tiles": [tile], "menus": {"MI": [], "MU": []}},
+    )
+    entry = SimpleNamespace(domain="defro_opti", entry_id="test")
+    hass = SimpleNamespace(data={entry.domain: {entry.entry_id: coordinator}})
+    entities = []
+    await async_setup_entry(hass, entry, entities.extend)
+    assert len([entity for entity in entities
+                if getattr(entity, "widget_name", None) is not None]) == 0
+    assert len([entity for entity in entities
+                if getattr(entity, "key", None) == "gear_override_remaining"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_gear_select_writes_duration_waits_then_gear_and_fallbacks_default():
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    coordinator.data = {"menus": {
+        "MI": [{"id": 2803, "type": 106, "params": {
+            "txtId": 6466, "access": True, "value": 0, "min": 0,
+            "max": 240, "jump": 15, "default": 15}}],
+        "MU": [{"id": 2800, "type": 11, "params": {
+            "txtId": 6466, "access": False}}],
+    }}
+    events = []
+
+    class Api:
+        async def post_menu(self, module, tree, ido, payload):
+            events.append(("write", tree, ido, payload))
+
+    coordinator.api = Api()
+    await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda seconds: _record_sleep(events, seconds))
+    assert events == [
+        ("write", "MI", 2803, {"value": 15}), ("sleep", 5),
+        ("write", "MU", 2800, {"value": 2}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gear_select_missing_duration_posts_nothing():
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+    from homeassistant.exceptions import HomeAssistantError
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.data = {"menus": {"MI": [], "MU": [
+        {"id": 2800, "type": 11, "params": {"txtId": 6466, "access": False}},
+    ]}}
+    with pytest.raises(HomeAssistantError, match="duration"):
+        await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda _seconds: _noop())
+
+
+@pytest.mark.asyncio
+async def test_gear_second_write_failure_says_duration_already_took_effect():
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+    from custom_components.defro_opti.api import EmodulApiError
+    from homeassistant.exceptions import HomeAssistantError
+
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    coordinator.data = {"menus": {
+        "MI": [{"id": 2803, "type": 106, "params": {
+            "txtId": 6466, "access": True, "value": 15, "min": 0,
+            "max": 240, "jump": 15}}],
+        "MU": [{"id": 2800, "type": 11, "params": {
+            "txtId": 6466, "access": False}}],
+    }}
+    calls = []
+
+    class Api:
+        async def post_menu(self, module, tree, ido, payload):
+            calls.append((tree, ido))
+            if tree == "MU":
+                raise EmodulApiError("failed")
+
+    coordinator.api = Api()
+    with pytest.raises(HomeAssistantError, match="duration write already took effect"):
+        await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda _seconds: _noop())
+    assert calls == [("MI", 2803), ("MU", 2800)]
+
+
+async def _record_sleep(events, seconds):
+    events.append(("sleep", seconds))
 
 
 async def _record_call(calls, *args):

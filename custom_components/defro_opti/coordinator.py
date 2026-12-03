@@ -161,6 +161,57 @@ class DefroCoordinator(DataUpdateCoordinator):
             except (EmodulApiError, EmodulAuthError) as err:
                 raise HomeAssistantError(str(err)) from err
 
+    async def async_set_gear(self, select_tree, select_id, gear_value, sleep=asyncio.sleep):
+        """Set a valid override duration before changing the fan gear."""
+        from math import isfinite
+        from homeassistant.exceptions import HomeAssistantError
+        from .api import EmodulApiError, EmodulAuthError
+        from .entity import is_gear_change, item_access, item_id, item_params, item_type, item_value
+
+        def valid(value, params):
+            try:
+                number = float(value)
+                low = float(params.get("min"))
+                high = float(params.get("max"))
+                step = float(params.get("jump", params.get("step")))
+                return (isfinite(number) and isfinite(low) and isfinite(high) and isfinite(step)
+                        and number > 0 and low <= number <= high and step > 0
+                        and abs((number - low) / step - round((number - low) / step)) < 1e-9)
+            except (TypeError, ValueError, ZeroDivisionError):
+                return False
+
+        async with self.write_lock:
+            if not self.last_update_success:
+                raise HomeAssistantError("Coordinator data is unavailable")
+            menus = (self.data or {}).get("menus", {})
+            select = next((item for item in menus.get(select_tree, [])
+                           if str(item_id(item)) == str(select_id)), None)
+            if select is None or not is_gear_change(select_tree, select):
+                raise HomeAssistantError("Gear control is unavailable")
+            duration = next((item for item in menus.get("MI", [])
+                             if item_type(item) == 106
+                             and str(item_params(item).get("txtId", item.get("txtId"))) == "6466"
+                             and item_access(item)), None)
+            if duration is None:
+                raise HomeAssistantError("Override duration control is unavailable")
+            params = item_params(duration)
+            value = item_value(duration)
+            if not valid(value, params):
+                value = params.get("default", duration.get("default"))
+            if not valid(value, params):
+                raise HomeAssistantError("Override duration has no valid positive value")
+            try:
+                await self._post_menu("MI", item_id(duration), {"value": value})
+            except (EmodulApiError, EmodulAuthError) as err:
+                raise HomeAssistantError(str(err)) from err
+            await sleep(5)
+            try:
+                return await self._post_menu(select_tree, item_id(select), {"value": gear_value})
+            except (EmodulApiError, EmodulAuthError) as err:
+                raise HomeAssistantError(
+                    f"Gear write failed; duration write already took effect: {err}"
+                ) from err
+
     async def _post_menu(self, tree: str, ido: str, payload: dict):
         write_payload = dict(payload)
         if tree == "MS" and self.pin:

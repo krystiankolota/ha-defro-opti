@@ -25,6 +25,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 widget = params.get(widget_name)
                 if not isinstance(widget, dict):
                     continue
+                if str(widget.get("txtId")) == "6466":
+                    continue
                 unit = widget.get("unit", -1)
                 if str(unit) == "-1":
                     continue
@@ -38,6 +40,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for index, item in enumerate(coordinator.data["menus"].get("MU", [])):
         if item_type(item) == 100:
             entities.append(ScheduleSensor(coordinator, item, index))
+    entities.append(GearOverrideRemainingSensor(coordinator))
     entities.append(AlarmSensor(coordinator))
     async_add_entities(entities)
 
@@ -81,6 +84,30 @@ class TileSensor(DefroEntity, SensorEntity):
     def native_unit_of_measurement(self):
         unit = getattr(self, "unit", None)
         return self._attr_native_unit_of_measurement if unit == "°C" else unit
+
+
+class GearOverrideRemainingSensor(DefroEntity, SensorEntity):
+    """Stable remaining-time sensor independent of the swapping tile ID."""
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator, "gear_override_remaining", "Gear override remaining")
+        self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    @property
+    def native_value(self):
+        for tile in (self.coordinator.data or {}).get("tiles", []):
+            if item_type(tile) != 6:
+                continue
+            for name in ("widget1", "widget2"):
+                widget = item_params(tile).get(name)
+                if (isinstance(widget, dict) and str(widget.get("txtId")) == "6466"
+                        and str(widget.get("unit")) == "17"):
+                    try:
+                        value = float(widget.get("value"))
+                        return value if value == value and abs(value) != float("inf") else 0
+                    except (TypeError, ValueError):
+                        return 0
+        return 0
 
 
 def _table(item, translations):

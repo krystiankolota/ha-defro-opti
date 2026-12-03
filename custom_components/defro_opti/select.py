@@ -78,9 +78,12 @@ class MenuSelect(DefroEntity, SelectEntity):
         gear_change = getattr(self, "_gear_change", False)
         if current is None or (not gear_change and not item_access(current)):
             raise HomeAssistantError("Control is unavailable")
-        args = (self.tree, item_id(current), {"value": self.options_map[option]})
         if gear_change:
-            await self.coordinator.async_write(*args, allow_gear_change=True)
+            await self.coordinator.async_set_gear(
+                self.tree, item_id(current), self.options_map[option]
+            )
         else:
-            await self.coordinator.async_write(*args)
+            await self.coordinator.async_write(
+                self.tree, item_id(current), {"value": self.options_map[option]}
+            )
         await self.coordinator.async_request_refresh()
