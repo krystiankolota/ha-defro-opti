@@ -101,6 +101,20 @@ def _table(item, translations):
     return headers, records
 
 
+def _filter_cell_value(cell):
+    if not isinstance(cell, dict):
+        return cell
+    value = cell.get("value")
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.removeprefix("-").isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    return None
+
+
 class FilterSensor(DefroEntity, SensorEntity):
     def __init__(self, coordinator, item, index):
         super().__init__(coordinator, f"MI_{item_id(item) if item_id(item) is not None else f'filter_{index}'}",
@@ -116,10 +130,11 @@ class FilterSensor(DefroEntity, SensorEntity):
                 for key, value in row.items():
                     if "dni" in str(key).lower() or "day" in str(key).lower():
                         try:
-                            return int(value)
+                            return int(_filter_cell_value(value))
                         except (TypeError, ValueError):
                             pass
             for value in rows[0].values():
+                value = _filter_cell_value(value)
                 if isinstance(value, int) and not isinstance(value, bool):
                     return value
                 if isinstance(value, str) and value.lstrip("-").isdigit():

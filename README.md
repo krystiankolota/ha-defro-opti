@@ -28,6 +28,33 @@ module's menu endpoint. HTTP 401/403 responses are surfaced through Home
 Assistant's authentication or service-error handling, including 403 responses
 where the token lacks permission.
 
+### Weekly schedule controls
+
+Supported eModul weekly schedule days have native **Time** and **Number**
+entities, enabled by default. Names include the day and period, plus the
+translated column name (such as gear or temperature) where available. A day
+with five periods has four time controls and ten number controls.
+
+Each time control moves the end of one period and the start of the next
+together. Use quarter-hour times without seconds, strictly between the
+neighboring boundaries. The day starts at `00:00` and ends at `23:59` as
+represented by eModul. Numbers must match their column's limits and step.
+Pass numeric values, not booleans, to `number.set_value`: Home Assistant
+converts service inputs to numbers before this integration sees them.
+Only accessible, contiguous full days in the supported eModul format can
+be edited. These controls don't add or remove periods. If access or the
+period count changes in eModul, reload the integration to discover any
+new controls.
+
+Every edit reads the latest schedule and writes the **entire selected day**
+back to eModul. It changes only the chosen boundary or number and preserves
+other values from that read. Writes from this integration are serialized,
+but another Home Assistant instance, the eModul app, or another client can
+still change the schedule between the read and write. Avoid simultaneous
+edits from other clients.
+
+### Fixed Boost
+
 The **Fixed Boost** button is available only when both `Zmiana biegu` controls
 are accessible and the select offers `Bieg 3`. It writes number value `15`,
 waits five seconds, refreshes/rechecks access, then writes the `Bieg 3` option.

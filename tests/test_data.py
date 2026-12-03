@@ -66,6 +66,49 @@ def test_zero_id_is_not_replaced_by_ido_and_filter_falls_back_to_first_integer()
     assert filtered.native_value == 18
 
 
+def test_filter_sensor_reads_nested_cell_under_numeric_header_and_preserves_table():
+    item = {
+        "id": 2816,
+        "params": {
+            "colsDef": [536968648],
+            "rowsData": [[{"value": 70, "type": 0}]],
+        },
+    }
+    filtered = object.__new__(sensor_module.FilterSensor)
+    filtered.coordinator = type("Coordinator", (), {
+        "translations": {}, "data": {"menus": {"MI": [item]}},
+    })()
+    filtered._tree, filtered._item_id = "MI", 2816
+
+    assert filtered.item is item
+    assert filtered.native_value == 70
+    assert filtered.extra_state_attributes == {
+        "headers": ["536968648"],
+        "rows": [{"536968648": {"value": 70, "type": 0}}],
+    }
+
+
+@pytest.mark.parametrize("header", [536968648, {"name": "Days"}])
+@pytest.mark.parametrize(("cell", "expected"), [
+    ({"value": 0}, 0),
+    ({"value": "12"}, 12),
+    ({"value": True}, None),
+    ({"value": 3.5}, None),
+    ({"value": "not days"}, None),
+    ({"value": None}, None),
+    ({"type": 0}, None),
+])
+def test_filter_sensor_validates_nested_day_cells(header, cell, expected):
+    item = {"id": 2816, "params": {"colsDef": [header], "rowsData": [[cell]]}}
+    filtered = object.__new__(sensor_module.FilterSensor)
+    filtered.coordinator = type("Coordinator", (), {
+        "translations": {}, "data": {"menus": {"MI": [item]}},
+    })()
+    filtered._tree, filtered._item_id = "MI", 2816
+
+    assert filtered.native_value == expected
+
+
 def test_realistic_tile_visibility_and_two_widget_values():
     item = {
         "id": "tile", "type": 6, "visibility": True,

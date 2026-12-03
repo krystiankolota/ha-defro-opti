@@ -4,16 +4,24 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.exceptions import HomeAssistantError
 
 from .entity import DefroEntity, item_access, item_id, item_params, item_type, item_value
+from .schedule import ScheduleEntity, VALUE_FIELDS, column_label, schedule_days
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[entry.domain][entry.entry_id]
-    async_add_entities([
+    entities = [
         MenuNumber(coordinator, tree, item, i)
         for tree in ("MU", "MI", "MS")
         for i, item in enumerate(coordinator.data["menus"].get(tree, []))
         if item_type(item) in (1, 106) and item_access(item)
-    ])
+    ]
+    entities.extend(
+        ScheduleNumber(coordinator, item, schedule, index, column)
+        for item, schedule in schedule_days(coordinator)
+        for index in range(len(schedule.rows))
+        for column in range(len(schedule.columns))
+    )
+    async_add_entities(entities)
 
 
 class MenuNumber(DefroEntity, NumberEntity):
@@ -55,3 +63,43 @@ class MenuNumber(DefroEntity, NumberEntity):
             {"value": wire},
         )
         await self.coordinator.async_request_refresh()
+
+
+class ScheduleNumber(ScheduleEntity, NumberEntity):
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator, item, schedule, index, column):
+        self._column = column
+        self._initial_limits = schedule.columns[column]
+        label = column_label(coordinator, self._initial_limits, column)
+        super().__init__(
+            coordinator, item, schedule, index,
+            f"row_{index}_column_{column}", f"Period {index + 1} {label}",
+        )
+
+    @property
+    def _limits(self):
+        schedule = self.schedule
+        return schedule.columns[self._column] if schedule is not None else self._initial_limits
+
+    @property
+    def native_min_value(self):
+        return self._limits.minimum
+
+    @property
+    def native_max_value(self):
+        return self._limits.maximum
+
+    @property
+    def native_step(self):
+        return self._limits.step
+
+    @property
+    def native_value(self):
+        schedule = self.schedule
+        if schedule is not None:
+            return schedule.rows[self._index][VALUE_FIELDS[self._column]]
+        return None
+
+    async def async_set_native_value(self, value):
+        await self._async_change(self._column, value)

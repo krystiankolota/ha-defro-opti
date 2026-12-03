@@ -152,3 +152,26 @@ class DefroCoordinator(DataUpdateCoordinator):
         if tree == "MS" and self.pin:
             write_payload.setdefault("pin", self.pin)
         return await self.api.post_menu(self.module, tree, ido, write_payload)
+
+    async def async_write_schedule(self, ido, day_id, row_count, index, column, value):
+        """Validate and update a single schedule day against a fresh MU read."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from .api import EmodulApiError, EmodulAuthError
+        from .schedule import find_day, parse_day
+
+        async with self.write_lock:
+            if not self.last_update_success:
+                raise HomeAssistantError("Coordinator data is unavailable")
+            try:
+                items = _items(await self.api.get_menu(self.module, "MU"))
+                schedule = parse_day(find_day(items, ido))
+                if schedule is None or schedule.day_id != day_id or len(schedule.rows) != row_count:
+                    raise HomeAssistantError("Schedule day is unavailable or its layout has changed")
+                payload = schedule.update_payload(index, column, value)
+                # This helper does not acquire write_lock again.
+                await self._post_menu("MU", ido, payload)
+            except (EmodulApiError, EmodulAuthError) as err:
+                raise HomeAssistantError(str(err)) from err
+        # Wait behind any in-flight poll; a debounced request can be dropped.
+        await self.async_refresh()
