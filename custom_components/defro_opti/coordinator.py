@@ -1,0 +1,154 @@
+"""Periodic eModul data collection and menu translation helpers."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import EmodulApi
+from .const import CONF_MODULE, CONF_SERVICE_PIN, DOMAIN, POLL_INTERVAL
+
+
+def _items(payload: Any) -> list[dict]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, dict) and isinstance(data.get("elements"), list):
+            return [item for item in data["elements"] if isinstance(item, dict)]
+        for key in ("items", "data", "modules", "menu", "tiles", "rows"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+        return [payload]
+    return []
+
+
+def menu_depth(item: dict, by_id: dict[str, dict]) -> int:
+    depth, parent, seen = 0, item.get("parentId"), set()
+    while parent is not None and str(parent) not in seen:
+        seen.add(str(parent))
+        node = by_id.get(str(parent))
+        if node is None:
+            break
+        depth += 1
+        parent = node.get("parentId")
+    return depth
+
+
+def _label(item: dict, by_id: dict[str, dict], translations: dict) -> str:
+    key = item.get("txtId", item.get("name", item.get("label", item.get("ido", "Item"))))
+    label = translations.get(str(key), translations.get(key, key)) if isinstance(translations, dict) else key
+    names = [str(label)]
+    parent, seen = item.get("parentId"), set()
+    while parent is not None and str(parent) not in seen:
+        seen.add(str(parent))
+        node = by_id.get(str(parent))
+        if node is None:
+            break
+        parent_key = node.get("txtId", node.get("name", node.get("label")))
+        if parent_key is not None:
+            names.insert(0, str(translations.get(str(parent_key), parent_key)))
+        parent = node.get("parentId")
+    return " / ".join(names)
+
+
+class DefroCoordinator(DataUpdateCoordinator):
+    def __init__(self, hass, entry, api: EmodulApi | None = None):
+        super().__init__(hass, logger=__import__("logging").getLogger(__name__),
+                         name=DOMAIN, update_interval=timedelta(seconds=POLL_INTERVAL),
+                         config_entry=entry)
+        self.entry = entry
+        self.api = api or EmodulApi(hass, entry.data["user_id"], entry.data["api_token"])
+        self.module = entry.data[CONF_MODULE]
+        self.pin = entry.data.get(CONF_SERVICE_PIN)
+        self.write_lock = asyncio.Lock()
+        self.translations: dict = {}
+        self._translations_loaded = False
+
+    async def _async_update_data(self):
+        from .api import EmodulApiError, EmodulAuthError
+
+        try:
+            if not self._translations_loaded:
+                locale = getattr(self.hass.config, "language", None) or "en"
+                try:
+                    raw_i18n = await self.api.get_i18n(locale)
+                except (EmodulApiError, EmodulAuthError):
+                    raw_i18n = {}
+                translated = raw_i18n.get("translations", raw_i18n.get("data", raw_i18n)) if isinstance(raw_i18n, dict) else {}
+                self.translations = translated if isinstance(translated, dict) else {}
+                if not self.translations and locale != "pl":
+                    try:
+                        raw_i18n = await self.api.get_i18n("pl")
+                    except (EmodulApiError, EmodulAuthError):
+                        raw_i18n = {}
+                    translated = raw_i18n.get("translations", raw_i18n.get("data", raw_i18n)) if isinstance(raw_i18n, dict) else {}
+                    self.translations = translated if isinstance(translated, dict) else {}
+                self._translations_loaded = True
+            module = await self.api.get_module(self.module)
+            tile_payload = module.get("tiles", module) if isinstance(module, dict) else module
+            if isinstance(tile_payload, dict) and isinstance(tile_payload.get("elements"), list):
+                tile_payload = tile_payload["elements"]
+            tiles = _items(tile_payload)
+            menus = {}
+            for tree in ("MU", "MI"):
+                menus[tree] = _items(await self.api.get_menu(self.module, tree))
+            ms_error = alarms_error = None
+            menus["MS"] = []
+            if self.pin:
+                try:
+                    menus["MS"] = _items(await self.api.get_menu(self.module, "MS", self.pin))
+                except (EmodulAuthError, EmodulApiError) as err:
+                    ms_error = str(err)
+                    __import__("logging").getLogger(__name__).warning("MS menu unavailable (%s)", type(err).__name__)
+            try:
+                alarms = await self.api.get_alarm_history(self.module)
+            except (EmodulAuthError, EmodulApiError) as err:
+                alarms_error = str(err)
+                alarms = None
+                __import__("logging").getLogger(__name__).warning("Alarm history unavailable (%s)", type(err).__name__)
+            normalized = {}
+            for tree, entries in menus.items():
+                by_id = {str(entry.get("id", entry.get("ido"))): entry for entry in entries}
+                normalized[tree] = [
+                    {**item, "_depth": menu_depth(item, by_id),
+                     "_label": _label(item, by_id, self.translations)}
+                    for item in entries
+                ]
+            return {"module": module, "tiles": tiles, "menus": normalized, "alarms": alarms,
+                    "ms_error": ms_error, "alarms_error": alarms_error}
+        except EmodulAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except EmodulApiError as err:
+            raise UpdateFailed(str(err)) from err
+
+    async def async_write(self, tree: str, ido: str, payload: dict):
+        from homeassistant.exceptions import HomeAssistantError
+        from .api import EmodulApiError, EmodulAuthError
+        from .entity import item_access, item_id
+
+        async with self.write_lock:
+            if not self.last_update_success:
+                raise HomeAssistantError("Coordinator data is unavailable")
+            item = next(
+                (item for item in ((self.data or {}).get("menus", {}).get(tree, []))
+                 if str(item_id(item)) == str(ido)),
+                None,
+            )
+            if item is None or item_access(item) is not True:
+                raise HomeAssistantError("Control is unavailable")
+            try:
+                return await self._post_menu(tree, ido, payload)
+            except (EmodulApiError, EmodulAuthError) as err:
+                raise HomeAssistantError(str(err)) from err
+
+    async def _post_menu(self, tree: str, ido: str, payload: dict):
+        write_payload = dict(payload)
+        if tree == "MS" and self.pin:
+            write_payload.setdefault("pin", self.pin)
+        return await self.api.post_menu(self.module, tree, ido, write_payload)

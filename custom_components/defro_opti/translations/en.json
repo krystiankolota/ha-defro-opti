@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to eModul",
+        "description": "Enter your eModul user ID, API token, and optionally the service PIN.",
+        "data": {
+          "user_id": "eModul user ID",
+          "api_token": "API token",
+          "service_pin": "Service PIN (optional)"
+        }
+      },
+      "module": {
+        "title": "Select Defro module",
+        "description": "Choose the eModul module to connect.",
+        "data": {
+          "module": "Module"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update eModul credentials",
+        "description": "Enter a valid API token and optional service PIN.",
+        "data": {
+          "api_token": "API token",
+          "service_pin": "Service PIN (optional)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Authentication or access was rejected.",
+      "cannot_connect": "Could not connect to eModul.",
+      "no_modules": "No compatible modules were found."
+    },
+    "abort": {
+      "already_configured": "This module is already configured.",
+      "reauth_successful": "Credentials updated successfully."
+    }
+  }
+}

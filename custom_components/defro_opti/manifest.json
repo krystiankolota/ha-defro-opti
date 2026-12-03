@@ -1,0 +1,11 @@
+{
+  "domain": "defro_opti",
+  "name": "Defro Opti",
+  "version": "2.0.0",
+  "documentation": "https://github.com/krystiankolota/ha-defro-opti",
+  "issue_tracker": "https://github.com/krystiankolota/ha-defro-opti/issues",
+  "requirements": [],
+  "codeowners": ["@krystiankolota"],
+  "iot_class": "cloud_polling",
+  "config_flow": true
+}
