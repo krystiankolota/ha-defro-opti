@@ -121,9 +121,21 @@ def item_params(item):
     return params if isinstance(params, dict) else {}
 
 
+def item_txt_id(item):
+    """Return the item label ID; eModul value controls carry an unrelated params.txtId of 0."""
+    if not isinstance(item, dict):
+        return None
+    return item["txtId"] if "txtId" in item else item_params(item).get("txtId")
+
+
 def is_gear_change(tree, item):
     """Whether an item is the narrowly recognized MU gear selector."""
+    return tree == "MU" and item_type(item) == 11 and str(item_txt_id(item)) == "6466"
+
+
+def is_gear_duration(tree, item):
+    """Whether an item is the accessible MI gear override duration."""
     return (
-        tree == "MU" and item_type(item) == 11
-        and str(item_params(item).get("txtId", item.get("txtId"))) == "6466"
+        tree == "MI" and item_type(item) == 106
+        and str(item_txt_id(item)) == "6466" and item_access(item)
     )

@@ -166,7 +166,7 @@ class DefroCoordinator(DataUpdateCoordinator):
         from math import isfinite
         from homeassistant.exceptions import HomeAssistantError
         from .api import EmodulApiError, EmodulAuthError
-        from .entity import is_gear_change, item_access, item_id, item_params, item_type, item_value
+        from .entity import is_gear_change, is_gear_duration, item_id, item_params, item_value
 
         def valid(value, params):
             try:
@@ -189,9 +189,7 @@ class DefroCoordinator(DataUpdateCoordinator):
             if select is None or not is_gear_change(select_tree, select):
                 raise HomeAssistantError("Gear control is unavailable")
             duration = next((item for item in menus.get("MI", [])
-                             if item_type(item) == 106
-                             and str(item_params(item).get("txtId", item.get("txtId"))) == "6466"
-                             and item_access(item)), None)
+                             if is_gear_duration("MI", item)), None)
             if duration is None:
                 raise HomeAssistantError("Override duration control is unavailable")
             params = item_params(duration)

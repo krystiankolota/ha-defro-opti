@@ -17,8 +17,9 @@ async def collect_gear_entities(coordinator):
 @pytest.mark.asyncio
 async def test_gear_change_is_available_reads_supply_tile_and_writes_value():
     gear = {
-        "id": 2800, "type": 11, "_label": "Zmiana biegu",
-        "params": {"txtId": 6466, "access": False, "value": 15, "options": [
+        "menuType": "MU", "type": 11, "id": 2800, "access": False, "txtId": 6466,
+        "_label": "Zmiana biegu",
+        "params": {"value": 225, "default": 1, "options": [
             {"txtId": 3861, "value": 0}, {"txtId": 81, "value": 1},
             {"txtId": 83, "value": 2}, {"txtId": 84, "value": 3},
         ]},
@@ -171,11 +172,13 @@ async def test_gear_select_writes_duration_waits_then_gear_and_fallbacks_default
     coordinator.last_update_success = True
     coordinator.module = "module"
     coordinator.data = {"menus": {
-        "MI": [{"id": 2803, "type": 106, "params": {
-            "txtId": 6466, "access": True, "value": 0, "min": 0,
-            "max": 240, "jump": 15, "default": 15}}],
-        "MU": [{"id": 2800, "type": 11, "params": {
-            "txtId": 6466, "access": False}}],
+        "MI": [{"menuType": "MI", "type": 106, "id": 2803, "access": True,
+                "txtId": 6466, "params": {"value": 225, "min": 0, "max": 240,
+                "default": 240, "txtId": 0, "format": 17, "jump": 15}}],
+        "MU": [{"menuType": "MU", "type": 11, "id": 2800, "access": False,
+                "txtId": 6466, "params": {"value": 225, "default": 1, "options": [
+                    {"txtId": 3861, "value": 0}, {"txtId": 81, "value": 1},
+                    {"txtId": 83, "value": 2}, {"txtId": 84, "value": 3}]} }],
     }}
     events = []
 
@@ -186,9 +189,43 @@ async def test_gear_select_writes_duration_waits_then_gear_and_fallbacks_default
     coordinator.api = Api()
     await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda seconds: _record_sleep(events, seconds))
     assert events == [
-        ("write", "MI", 2803, {"value": 15}), ("sleep", 5),
+        ("write", "MI", 2803, {"value": 225}), ("sleep", 5),
         ("write", "MU", 2800, {"value": 2}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_live_gear_shapes_select_posts_duration_then_gear():
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    coordinator.translations = {}
+    coordinator.data = {"menus": {
+        "MI": [{"menuType": "MI", "type": 106, "id": 2803, "access": True,
+                "txtId": 6466, "params": {"value": 225, "min": 0, "max": 240,
+                "default": 240, "txtId": 0, "format": 17, "jump": 15}}],
+        "MU": [{"menuType": "MU", "type": 11, "id": 2800, "access": False,
+                "txtId": 6466, "params": {"value": 225, "default": 1, "options": [
+                    {"txtId": 3861, "value": 0}, {"txtId": 81, "value": 1},
+                    {"txtId": 83, "value": 2}, {"txtId": 84, "value": 3}]}}],
+        "MS": [],
+    }, "tiles": [{"id": 6047, "type": 6, "params": {"widget2": {
+        "unit": 15, "txtId": 1911, "value": 1}}}]}
+    calls = []
+
+    class Api:
+        async def post_menu(self, module, tree, ido, payload):
+            calls.append((tree, ido, payload))
+
+    coordinator.api = Api()
+    coordinator.async_request_refresh = lambda: _noop()
+    entities = await collect_gear_entities(coordinator)
+    select, = entities
+    await select.async_select_option("81")
+    assert calls == [("MI", 2803, {"value": 225}), ("MU", 2800, {"value": 1})]
 
 
 @pytest.mark.asyncio
