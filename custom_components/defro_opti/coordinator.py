@@ -194,6 +194,11 @@ class DefroCoordinator(DataUpdateCoordinator):
                 raise HomeAssistantError("Override duration control is unavailable")
             params = item_params(duration)
             value = item_value(duration)
+            remembered = getattr(self, "_gear_duration_write", None)
+            if (isinstance(remembered, dict)
+                    and time.monotonic() - remembered.get("time", 0) <= 120
+                    and valid(remembered.get("value"), params)):
+                value = remembered["value"]
             if not valid(value, params):
                 value = params.get("default", duration.get("default"))
             if not valid(value, params):
@@ -214,7 +219,26 @@ class DefroCoordinator(DataUpdateCoordinator):
         write_payload = dict(payload)
         if tree == "MS" and self.pin:
             write_payload.setdefault("pin", self.pin)
-        return await self.api.post_menu(self.module, tree, ido, write_payload)
+        result = await self.api.post_menu(self.module, tree, ido, write_payload)
+        if tree == "MI" and "value" in payload:
+            from .entity import is_gear_duration, item_id
+
+            duration = next(
+                (item for item in (self.data or {}).get("menus", {}).get("MI", [])
+                 if str(item_id(item)) == str(ido) and is_gear_duration("MI", item)),
+                None,
+            )
+            if duration is not None:
+                self._gear_duration_write = {
+                    "value": payload["value"],
+                    "time": time.monotonic(),
+                }
+                params = duration.get("params")
+                if isinstance(params, dict):
+                    params["value"] = payload["value"]
+                else:
+                    duration["params"] = {"value": payload["value"]}
+        return result
 
     async def async_write_schedule(self, ido, day_id, row_count, index, column, value):
         """Validate and update a single schedule day against a fresh MU read."""

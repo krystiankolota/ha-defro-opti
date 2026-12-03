@@ -229,6 +229,64 @@ async def test_live_gear_shapes_select_posts_duration_then_gear():
 
 
 @pytest.mark.asyncio
+async def test_recent_duration_write_is_used_for_gear_and_updates_cached_value():
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    duration = {"id": 2803, "type": 106, "txtId": 6466, "params": {
+        "access": True, "value": 15, "min": 0, "max": 240, "jump": 15}}
+    gear = {"id": 2800, "type": 11, "txtId": 6466, "params": {"access": False}}
+    coordinator.data = {"menus": {"MI": [duration], "MU": [gear]}}
+    calls = []
+
+    class Api:
+        async def post_menu(self, module, tree, ido, payload):
+            calls.append((tree, ido, payload))
+
+    coordinator.api = Api()
+    await coordinator.async_write("MI", 2803, {"value": 45})
+    assert duration["params"]["value"] == 45
+    await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda _seconds: _noop())
+    assert calls == [
+        ("MI", 2803, {"value": 45}),
+        ("MI", 2803, {"value": 45}),
+        ("MU", 2800, {"value": 2}),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("age, remembered", [(121, 45), (0, 50)])
+async def test_old_or_invalid_remembered_duration_falls_back_to_cached(monkeypatch, age, remembered):
+    import custom_components.defro_opti.coordinator as coordinator_module
+    from custom_components.defro_opti.coordinator import DefroCoordinator
+
+    now = 1000
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: now)
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    coordinator._gear_duration_write = {"value": remembered, "time": now - age}
+    coordinator.data = {"menus": {
+        "MI": [{"id": 2803, "type": 106, "txtId": 6466, "params": {
+            "access": True, "value": 15, "min": 0, "max": 240, "jump": 15}}],
+        "MU": [{"id": 2800, "type": 11, "txtId": 6466, "params": {"access": False}}],
+    }}
+    calls = []
+
+    class Api:
+        async def post_menu(self, module, tree, ido, payload):
+            calls.append((tree, ido, payload))
+
+    coordinator.api = Api()
+    await coordinator.async_set_gear("MU", 2800, 2, sleep=lambda _seconds: _noop())
+    assert calls[0] == ("MI", 2803, {"value": 15})
+
+
+@pytest.mark.asyncio
 async def test_gear_select_missing_duration_posts_nothing():
     from custom_components.defro_opti.coordinator import DefroCoordinator
     from homeassistant.exceptions import HomeAssistantError
