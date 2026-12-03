@@ -2,6 +2,7 @@
 import asyncio
 import pytest
 from custom_components.defro_opti import boost
+from custom_components.defro_opti.button import FixedBoostButton
 
 
 def controls(access=True):
@@ -80,3 +81,20 @@ async def test_second_write_http_error_is_reported_as_partial_failure():
         await boost.async_fixed_boost(coordinator, controls, lambda delay: _record(waits, delay))
     assert waits == [5]
     assert len(coordinator.api.calls) == 2
+
+
+def test_fixed_boost_accepts_only_access_false_gear_select():
+    number = {"id": 2803, "type": 106, "_label": "Zmiana biegu",
+              "params": {"access": True, "min": 0, "max": 240, "jump": 15}}
+    select = {"id": 2800, "type": 11, "_label": "Zmiana biegu",
+              "params": {"txtId": 6466, "access": False,
+                         "options": [{"value": 3, "txtId": "Bieg 3"}]}}
+    coordinator = type("Coordinator", (), {
+        "module": "module", "last_update_success": True, "translations": {},
+        "data": {"menus": {"MU": [number, select], "MI": [], "MS": []}},
+    })()
+    button = object.__new__(FixedBoostButton)
+    button.coordinator = coordinator
+    assert button.available
+    number["params"]["access"] = False
+    assert not button.available

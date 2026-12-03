@@ -434,3 +434,40 @@ async def test_concurrent_edits_serialize_get_and_post_and_preserve_both(coordin
     assert api.posts[1]["universal_schedule"][1] == {
         "start": 495, "end": 630, "interval": 2, "temp": 21,
     }
+
+
+async def test_quick_writes_merge_when_get_stays_stale(coordinator):
+    stale = deepcopy(coordinator.api.items)
+
+    async def get_menu(module, tree):
+        assert coordinator.write_lock.locked()
+        coordinator.api.calls.append(("get", module, tree))
+        return {"data": {"elements": deepcopy(stale)}}
+
+    coordinator.api.get_menu = get_menu
+    await coordinator.async_write_schedule(234, 0, 5, 1, 0, 2)
+    await coordinator.async_write_schedule(234, 0, 5, 2, 0, 3)
+    rows = coordinator.api.posts[1]["universal_schedule"]
+    assert rows[1]["interval"] == 2
+    assert rows[2]["interval"] == 3
+
+
+async def test_quick_write_preserves_external_change_after_first_post(coordinator):
+    api = coordinator.api
+    original_get = api.get_menu
+    gets = 0
+
+    async def get_menu(module, tree):
+        nonlocal gets
+        gets += 1
+        if gets == 2:
+            api.items[1]["params"]["rows"][3]["valueSecondColumn"] = 28
+        return await original_get(module, tree)
+
+    api.get_menu = get_menu
+    await coordinator.async_write_schedule(234, 0, 5, 1, 0, 2)
+    await coordinator.async_write_schedule(234, 0, 5, 2, 0, 3)
+    rows = api.posts[1]["universal_schedule"]
+    assert rows[1]["interval"] == 2
+    assert rows[2]["interval"] == 3
+    assert rows[3]["temp"] == 28

@@ -7,7 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .api import EmodulApiError, EmodulAuthError
 from .boost import SecondWriteError, async_fixed_boost, option_value
-from .entity import DefroEntity, item_access, item_id, item_params, item_type
+from .entity import DefroEntity, is_gear_change, item_access, item_id, item_params, item_type
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -71,7 +71,8 @@ class FixedBoostButton(DefroEntity, ButtonEntity):
         selects = [
             (tree, item) for tree in ("MU", "MI", "MS")
             for item in self.coordinator.data["menus"].get(tree, [])
-            if item_type(item) in (11, 111, 112) and item_access(item)
+            if item_type(item) in (11, 111, 112)
+            and (item_access(item) or is_gear_change(tree, item))
         ]
         number_pair = next(((tree, item) for tree, item in numbers
                             if _is_named(item, "Zmiana biegu")), (None, None))

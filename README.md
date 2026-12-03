@@ -22,11 +22,16 @@ The token is stored in the Home Assistant config entry and is never logged.
 
 The integration polls eModul every 60 seconds. Visible temperature and widget
 tiles, the MI filter table, MU schedules, and recent alarm history are exposed
-as sensors. Writable menu items are surfaced only when the API reports
+as sensors. Most writable menu items are surfaced only when the API reports
 `access: true`; switch, number, select, and command writes use the selected
 module's menu endpoint. HTTP 401/403 responses are surfaced through Home
 Assistant's authentication or service-error handling, including 403 responses
 where the token lacks permission.
+
+The two fan gear tiles are exposed as unitless integer sensors (0–3). The
+`Zmiana biegu` select controls the fan gear; its displayed current option is
+read from the supply-fan gear tile. This specific control is available even
+when eModul reports `access: false`.
 
 ### Weekly schedule controls
 
@@ -55,11 +60,11 @@ edits from other clients.
 
 ### Fixed Boost
 
-The **Fixed Boost** button is available only when both `Zmiana biegu` controls
-are accessible and the select offers `Bieg 3`. It writes number value `15`,
-waits five seconds, refreshes/rechecks access, then writes the `Bieg 3` option.
-If the second write fails, the first write has already taken effect; there is
-no rollback.
+The **Fixed Boost** button is available when the accessible override-duration
+number accepts `15` minutes and the `Zmiana biegu` select offers `Bieg 3`. It
+writes number value `15`, waits five seconds, refreshes/rechecks access, then
+writes the `Bieg 3` option. If the second write fails, the first write has
+already taken effect; there is no rollback.
 
 The separate Tech integration may remain installed for MS access or existing
 automations. This integration does not depend on Tech entities or alter them.

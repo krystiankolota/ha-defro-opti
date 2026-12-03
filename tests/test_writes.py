@@ -95,6 +95,28 @@ async def test_revoked_access_rejects_write_before_api_call():
 
 
 @pytest.mark.asyncio
+async def test_only_gear_change_can_use_specific_access_false_write_path():
+    coordinator = object.__new__(DefroCoordinator)
+    coordinator.write_lock = asyncio.Lock()
+    coordinator.last_update_success = True
+    coordinator.module = "module"
+    calls = []
+
+    class Api:
+        async def post_menu(self, *args):
+            calls.append(args)
+
+    coordinator.api = Api()
+    gear = {"id": 2800, "type": 11, "params": {"txtId": 6466, "access": False}}
+    other = {"id": 2801, "type": 11, "params": {"txtId": 6467, "access": False}}
+    coordinator.data = {"menus": {"MU": [gear, other]}}
+    await coordinator.async_write("MU", 2800, {"value": 2}, allow_gear_change=True)
+    with pytest.raises(HomeAssistantError, match="Control is unavailable"):
+        await coordinator.async_write("MU", 2801, {"value": 2}, allow_gear_change=True)
+    assert calls == [("module", "MU", 2800, {"value": 2})]
+
+
+@pytest.mark.asyncio
 async def test_queued_write_rejects_access_revoked_while_waiting():
     coordinator = object.__new__(DefroCoordinator)
     coordinator.write_lock = asyncio.Lock()

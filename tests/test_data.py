@@ -31,10 +31,24 @@ def test_menu_items_accepts_wrapped_response_and_ignores_invalid_rows():
 
 
 @pytest.mark.parametrize(("unit", "expected"), [
-    (14, ("d", 1)), (15, ("min/run", 1)), (16, ("s", 1)), (17, ("min", 1)),
+    (14, ("d", 1)), (15, (None, 1)), (16, ("s", 1)), (17, ("min", 1)),
 ])
 def test_widget_units(unit, expected):
     assert sensor_module.WIDGET_UNITS[unit] == expected
+
+
+def test_unit_15_gear_sensor_is_unitless_integer():
+    item = {"id": 6048, "type": 6, "params": {
+        "widget2": {"unit": 15, "value": "2", "txtId": 1910},
+    }}
+    sensor = object.__new__(sensor_module.TileSensor)
+    sensor._init_item = item
+    sensor._tile_id, sensor._tile_index = 6048, 0
+    sensor.coordinator = type("Coordinator", (), {"data": {"tiles": [item]}})()
+    sensor.widget_name, sensor.divisor, sensor.unit = "widget2", 1, None
+    assert sensor.native_value == 2
+    assert type(sensor.native_value) is int
+    assert sensor.native_unit_of_measurement is None
 
 
 def test_type_46_table_rows_are_defensive():

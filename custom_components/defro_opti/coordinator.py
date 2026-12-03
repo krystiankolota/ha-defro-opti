@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -57,6 +60,15 @@ def _label(item: dict, by_id: dict[str, dict], translations: dict) -> str:
     return " / ".join(names)
 
 
+def _schedule_layout(schedule):
+    return (
+        schedule.day_id,
+        len(schedule.rows),
+        tuple((column.minimum, column.maximum, column.step, column.text_id)
+              for column in schedule.columns),
+    )
+
+
 class DefroCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry, api: EmodulApi | None = None):
         super().__init__(hass, logger=__import__("logging").getLogger(__name__),
@@ -67,6 +79,7 @@ class DefroCoordinator(DataUpdateCoordinator):
         self.module = entry.data[CONF_MODULE]
         self.pin = entry.data.get(CONF_SERVICE_PIN)
         self.write_lock = asyncio.Lock()
+        self._schedule_writes = {}
         self.translations: dict = {}
         self._translations_loaded = False
 
@@ -127,10 +140,10 @@ class DefroCoordinator(DataUpdateCoordinator):
         except EmodulApiError as err:
             raise UpdateFailed(str(err)) from err
 
-    async def async_write(self, tree: str, ido: str, payload: dict):
+    async def async_write(self, tree: str, ido: str, payload: dict, *, allow_gear_change=False):
         from homeassistant.exceptions import HomeAssistantError
         from .api import EmodulApiError, EmodulAuthError
-        from .entity import item_access, item_id
+        from .entity import is_gear_change, item_access, item_id
 
         async with self.write_lock:
             if not self.last_update_success:
@@ -140,7 +153,8 @@ class DefroCoordinator(DataUpdateCoordinator):
                  if str(item_id(item)) == str(ido)),
                 None,
             )
-            if item is None or item_access(item) is not True:
+            gear_change = allow_gear_change and is_gear_change(tree, item)
+            if item is None or (item_access(item) is not True and not gear_change):
                 raise HomeAssistantError("Control is unavailable")
             try:
                 return await self._post_menu(tree, ido, payload)
@@ -168,9 +182,34 @@ class DefroCoordinator(DataUpdateCoordinator):
                 schedule = parse_day(find_day(items, ido))
                 if schedule is None or schedule.day_id != day_id or len(schedule.rows) != row_count:
                     raise HomeAssistantError("Schedule day is unavailable or its layout has changed")
+                memory = getattr(self, "_schedule_writes", None)
+                if memory is None:
+                    self._schedule_writes = memory = {}
+                remembered = memory.get(str(ido))
+                now = time.monotonic()
+                stale_rows = deepcopy(schedule.rows)
+                if remembered is not None:
+                    if now - remembered["time"] > 120:
+                        self._schedule_writes.pop(str(ido), None)
+                    elif _schedule_layout(schedule) == remembered["layout"]:
+                        if schedule.rows == remembered["posted_rows"]:
+                            self._schedule_writes.pop(str(ido), None)
+                        elif schedule.rows == remembered["stale_rows"]:
+                            schedule = replace(schedule, rows=deepcopy(remembered["posted_rows"]))
+                            stale_rows = deepcopy(remembered["stale_rows"])
+                        else:
+                            self._schedule_writes.pop(str(ido), None)
+                    else:
+                        self._schedule_writes.pop(str(ido), None)
                 payload = schedule.update_payload(index, column, value)
                 # This helper does not acquire write_lock again.
                 await self._post_menu("MU", ido, payload)
+                self._schedule_writes[str(ido)] = {
+                    "time": time.monotonic(),
+                    "layout": _schedule_layout(schedule),
+                    "stale_rows": stale_rows,
+                    "posted_rows": deepcopy(payload["universal_schedule"]),
+                }
             except (EmodulApiError, EmodulAuthError) as err:
                 raise HomeAssistantError(str(err)) from err
         # Wait behind any in-flight poll; a debounced request can be dropped.

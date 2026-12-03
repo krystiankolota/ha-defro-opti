@@ -119,3 +119,11 @@ def item_params(item):
         return {}
     params = item.get("params", {})
     return params if isinstance(params, dict) else {}
+
+
+def is_gear_change(tree, item):
+    """Whether an item is the narrowly recognized MU gear selector."""
+    return (
+        tree == "MU" and item_type(item) == 11
+        and str(item_params(item).get("txtId", item.get("txtId"))) == "6466"
+    )

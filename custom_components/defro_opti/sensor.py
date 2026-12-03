@@ -6,7 +6,7 @@ from homeassistant.const import UnitOfTemperature, UnitOfTime
 from .entity import DefroEntity, item_id, item_params, item_type, item_value
 
 WIDGET_UNITS = {
-    14: ("d", 1), 15: ("min/run", 1), 16: (UnitOfTime.SECONDS, 1),
+    14: ("d", 1), 15: (None, 1), 16: (UnitOfTime.SECONDS, 1),
     17: (UnitOfTime.MINUTES, 1),
 }
 
@@ -68,13 +68,19 @@ class TileSensor(DefroEntity, SensorEntity):
             widget = item_params(item).get(widget_name) if widget_name else None
             value = widget.get("value") if isinstance(widget, dict) else item_value(item)
             value = float(value) / self.divisor
-            return value if value == value and abs(value) != float("inf") else None
+            if value != value or abs(value) == float("inf"):
+                return None
+            is_gear = isinstance(widget, dict) and str(widget.get("unit")) == "15"
+            if is_gear:
+                return int(value) if value.is_integer() and 0 <= value <= 3 else None
+            return value
         except (TypeError, ValueError, ZeroDivisionError):
             return None
 
     @property
     def native_unit_of_measurement(self):
-        return self._attr_native_unit_of_measurement if self.unit == "°C" else self.unit
+        unit = getattr(self, "unit", None)
+        return self._attr_native_unit_of_measurement if unit == "°C" else unit
 
 
 def _table(item, translations):

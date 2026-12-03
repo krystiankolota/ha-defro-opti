@@ -1,6 +1,6 @@
 """Errors for the guarded fixed boost command."""
 
-from .entity import item_id
+from .entity import is_gear_change, item_id
 
 
 class SecondWriteError(RuntimeError):
@@ -31,7 +31,7 @@ def option_value(select, translations=None):
 
 async def async_fixed_boost(coordinator, targets, sleep, translations=None):
     number, select, number_tree, select_tree = targets()
-    if not number or not select or not _access(number) or not _access(select):
+    if not number or not select or not _access(number) or not (_access(select) or is_gear_change(select_tree, select)):
         raise ValueError("Fixed boost controls are unavailable")
     params = number.get("params", {})
     try:
@@ -49,7 +49,7 @@ async def async_fixed_boost(coordinator, targets, sleep, translations=None):
         if not coordinator.last_update_success:
             raise SecondWriteError("The timed gear write completed, but refresh failed")
         number, select, number_tree, select_tree = targets()
-        if not number or not select or not _access(number) or not _access(select):
+        if not number or not select or not _access(number) or not (_access(select) or is_gear_change(select_tree, select)):
             raise SecondWriteError("Boost controls became unavailable after the first write")
         value = option_value(select, translations)
         if value is None:
