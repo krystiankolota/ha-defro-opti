@@ -17,6 +17,17 @@ class DefroEntity(CoordinatorEntity):
         self._item_id = None
         self._tile_index = None
         self._tile_id = None
+        self._original_name = name
+        # Replace only the full coordinator label, keeping any generated suffix.
+        item_label = self._init_item.get("_label")
+        leaf_label = self._init_item.get("_leaf_label")
+        if (
+            isinstance(name, str)
+            and isinstance(item_label, str)
+            and isinstance(leaf_label, str)
+            and (name == item_label or name.startswith(f"{item_label} "))
+        ):
+            name = leaf_label + name[len(item_label):]
         self._attr_name = name
         self._attr_unique_id = f"{coordinator.module}_{self.key}"
         module_metadata = (coordinator.data or {}).get("module", {})
@@ -44,6 +55,11 @@ class DefroEntity(CoordinatorEntity):
             depth = 0
         if depth >= 2:
             self._attr_entity_registry_enabled_default = False
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Use the original name when Home Assistant generates an entity ID."""
+        return self._original_name
 
     @property
     def current_item(self):

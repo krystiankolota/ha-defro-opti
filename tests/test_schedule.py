@@ -48,10 +48,12 @@ async def collect_entities(platform, coordinator):
 
 
 async def test_schedule_number_controls_exist_and_are_enabled():
+    hierarchical_day = day(label="Root / Child / Monday")
+    hierarchical_day["_leaf_label"] = "Monday"
     coordinator = SimpleNamespace(
         module="module", last_update_success=True,
         translations={"76": "Gear", "737": "Temp"},
-        data={"menus": {"MU": [day(), day(875, 1, "Tuesday")]}},
+        data={"menus": {"MU": [hierarchical_day, day(875, 1, "Tuesday")]}},
     )
     numbers = await collect_entities(setup_numbers, coordinator)
     assert len(numbers) == 10
@@ -59,6 +61,9 @@ async def test_schedule_number_controls_exist_and_are_enabled():
     assert not any(" Temp" in entity.name for entity in numbers)
     assert all(entity.entity_registry_enabled_default and entity.available for entity in numbers)
     gear = next(entity for entity in numbers if entity.name == "Monday Period 1 Gear")
+    assert gear.suggested_object_id == "Root / Child / Monday Period 1 Gear"
+    assert hierarchical_day["_label"] == "Root / Child / Monday"
+    assert hierarchical_day["_depth"] == 3
     assert (gear.native_value, gear.native_min_value, gear.native_max_value, gear.native_step) == (
         0, 0, 3, 1,
     )
@@ -68,6 +73,36 @@ async def test_schedule_number_controls_exist_and_are_enabled():
     assert {
         e.name: e.unique_id for e in await collect_entities(setup_numbers, coordinator)
     } == ids_by_name
+
+
+async def test_hierarchical_schedule_boundary_preserves_slash_in_suffix(coordinator):
+    item = coordinator.data["menus"]["MU"][1]
+    item.update(_label="Root / Schedule / Monday", _leaf_label="Monday")
+    name = "Monday Period 1 end / Period 2 start"
+    boundary = await named(setup_times, coordinator, name)
+    assert boundary.suggested_object_id == f"Root / Schedule / {name}"
+
+
+@pytest.mark.parametrize(
+    ("platform", "suffix", "key"),
+    [
+        (setup_numbers, "Period 1 Gear", "row_0_column_0"),
+        (setup_times, "Period 1 end / Period 2 start", "boundary_0"),
+    ],
+)
+async def test_numeric_hierarchical_schedule_day_uses_day_number(coordinator, platform, suffix, key):
+    item = coordinator.data["menus"]["MU"][1]
+    item.update(_label="Root / Schedule / 407", _leaf_label="407")
+    item["params"]["dayId"] = 3
+    before = deepcopy(item)
+    control = next(
+        entity for entity in await collect_entities(platform, coordinator)
+        if entity.unique_id == f"module_MU_234_schedule_{key}"
+    )
+    assert control.name == f"Day 4 {suffix}"
+    assert control.suggested_object_id == f"Root / Schedule / 407 {suffix}"
+    assert control.entity_registry_enabled_default and control.available
+    assert item == before
 
 
 async def test_schedule_without_access_field_is_accepted_on_setup(coordinator):

@@ -43,10 +43,14 @@ def menu_depth(item: dict, by_id: dict[str, dict]) -> int:
     return depth
 
 
-def _label(item: dict, by_id: dict[str, dict], translations: dict) -> str:
+def _leaf_label(item: dict, translations: dict) -> str:
     key = item.get("txtId", item.get("name", item.get("label", item.get("ido", "Item"))))
     label = translations.get(str(key), translations.get(key, key)) if isinstance(translations, dict) else key
-    names = [str(label)]
+    return str(label)
+
+
+def _label(item: dict, by_id: dict[str, dict], translations: dict) -> str:
+    names = [_leaf_label(item, translations)]
     parent, seen = item.get("parentId"), set()
     while parent is not None and str(parent) not in seen:
         seen.add(str(parent))
@@ -130,7 +134,8 @@ class DefroCoordinator(DataUpdateCoordinator):
                 by_id = {str(entry.get("id", entry.get("ido"))): entry for entry in entries}
                 normalized[tree] = [
                     {**item, "_depth": menu_depth(item, by_id),
-                     "_label": _label(item, by_id, self.translations)}
+                     "_label": _label(item, by_id, self.translations),
+                     "_leaf_label": _leaf_label(item, self.translations)}
                     for item in entries
                 ]
             return {"module": module, "tiles": tiles, "menus": normalized, "alarms": alarms,

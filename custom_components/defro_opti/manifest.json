@@ -1,7 +1,7 @@
 {
   "domain": "defro_opti",
   "name": "Defro Opti",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "documentation": "https://github.com/krystiankolota/ha-defro-opti",
   "issue_tracker": "https://github.com/krystiankolota/ha-defro-opti/issues",
   "requirements": [],

@@ -1,4 +1,7 @@
 """Pure data-shape and conversion tests."""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 from custom_components.defro_opti import coordinator as coordinator_module
 from custom_components.defro_opti import sensor as sensor_module
 
@@ -14,6 +17,53 @@ def test_menu_depth_and_parent_prefixed_label():
     by_id = {str(item["ido"]): item for item in items}
     assert coordinator_module.menu_depth(items[2], by_id) == 2
     assert coordinator_module._label(items[2], by_id, {}) == "Root / Child / Leaf"
+
+
+@pytest.mark.asyncio
+async def test_menu_entity_displays_translated_leaf_without_changing_label_or_identity():
+    from custom_components.defro_opti.entity import DefroEntity
+
+    items = [
+        {"ido": 1, "name": "Root", "parentId": 2},
+        {"ido": 2},
+        {"ido": 3, "parentId": 1, "txtId": 42},
+    ]
+    coordinator = object.__new__(coordinator_module.DefroCoordinator)
+    coordinator.module = "module"
+    coordinator.pin = None
+    coordinator._translations_loaded = True
+    coordinator.translations = {"42": "Supply / Return"}
+    coordinator.api = SimpleNamespace(
+        get_module=AsyncMock(return_value={"tiles": []}),
+        get_menu=AsyncMock(side_effect=[[], items]),
+        get_alarm_history=AsyncMock(return_value=[]),
+    )
+    coordinator.data = await coordinator._async_update_data()
+    item = coordinator.data["menus"]["MI"][2]
+    entity = DefroEntity(coordinator, "MI_3", item["_label"], item)
+
+    assert entity.name == "Supply / Return"
+    assert entity.suggested_object_id == "Root / Supply / Return"
+    assert entity._attr_unique_id == "module_MI_3"
+    assert item["_label"] == "Root / Supply / Return"
+    assert item["_leaf_label"] == "Supply / Return"
+    assert item["_depth"] == 2
+    assert entity._attr_entity_registry_enabled_default is False
+
+
+@pytest.mark.parametrize(("item", "name"), [
+    ({"_label": "Supply / Return", "_leaf_label": "Supply / Return"}, "Supply / Return"),
+    ({"_label": "Root / Supply", "_leaf_label": "Supply"}, "Root / Return"),
+    ({"_label": "Root / Supply", "_leaf_label": "Supply"}, "Root / Supplyroom"),
+])
+def test_entity_name_preserves_slashes_without_a_full_hierarchy_match(item, name):
+    from custom_components.defro_opti.entity import DefroEntity
+
+    coordinator = SimpleNamespace(module="module", data={})
+    entity = DefroEntity(coordinator, "MI_3", name, item)
+
+    assert entity.name == name
+    assert entity.suggested_object_id == name
 
 
 def test_menu_parent_cycle_is_safe():

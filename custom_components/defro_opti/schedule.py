@@ -169,8 +169,13 @@ def column_label(coordinator, column, index):
 class ScheduleEntity(DefroEntity):
     def __init__(self, coordinator, item, schedule, index, key, name):
         ido = _schedule_id(item)
-        day = _label(item.get("_label"), f"Day {schedule.day_id + 1}")
+        fallback = f"Day {schedule.day_id + 1}"
+        day = _label(item.get("_label"), fallback)
         super().__init__(coordinator, f"MU_{ido}_schedule_{key}", f"{day} {name}", item)
+        # Keep the original name for object IDs; replace only the display name.
+        leaf = item.get("_leaf_label")
+        if isinstance(leaf, str) and leaf.strip().isdecimal():
+            self._attr_name = f"{fallback} {name}"
         self._item_id = ido
         self._day_id = schedule.day_id
         self._row_count = len(schedule.rows)
